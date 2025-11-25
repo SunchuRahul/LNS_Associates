@@ -1,0 +1,357 @@
+from flask import Flask, request, jsonify, send_from_directory
+import os
+import pandas as pd
+import urllib.parse
+from datetime import datetime
+import smtplib
+from email.mime.multipart import MIMEMultipart
+from email.mime.text import MIMEText
+from threading import Thread
+
+app = Flask(__name__, static_folder="client/build", static_url_path="")
+
+SENDER_EMAIL = "sunchurahul01@gmail.com"
+SENDER_PASSWORD = "rrfw btqi ryts jhus"  # <-- Your verified Google App Password
+RECEIVER_EMAIL = "rohithgoud200011@gmail.com"
+
+# Service lists (for API)
+PRADEEP_SERVICES = [
+    "STAMP PAPERS", "ALL TYPE OF AGREEMENTS", "AFFIDAVITS",
+    "NOTARY SERVICES", "MARRIAGE CERTIFICATE", "PROPERTY REGISTRATIONS",
+    "GAZETTED SIGN AVAILABLE"
+]
+
+VIJAY_SERVICES = [
+    "PAN & TAN APPLICATIONS", "GST REGISTRATION", "INCOME TAX FILINGS",
+    "PF REGISTRATION", "GST MONTHLY RETURNS", "PT REGISTRATION", "GST AUDITS",
+    "ESI REGISTRATION", "TDS FILINGS & PAYMENTS", "BOOK KEEPING SERVICES",
+    "GST ANNUAL RETURNS (9 & 9C)", "AUDITOR SERVICES", "GST REFUND PROCESS",
+    "COMPANY INCORPORATION", "NETWORTH CERTIFICATE (CA CERTIFICATE)",
+    "PARTNERSHIP, LLP REGISTRATION", "IEC CODE & ICEGATE REGISTRATION",
+    "MSME REGISTRATIONS", "ROC FILINGS", "TRADE & FOOD LICENCES",
+    "ALL TYPES OF ACCOUNTING SERVICES", "UDYAM & LABOUR CERTIFICATE REGISTRATION"
+]
+
+
+def send_booking_email(subject: str, plain_body: str, html_body: str) -> None:
+    """Send the booking email notification. Intended to run in a background thread."""
+    try:
+        message = MIMEMultipart("alternative")
+        message["From"] = SENDER_EMAIL
+        message["To"] = RECEIVER_EMAIL
+        message["Subject"] = subject
+
+        message.attach(MIMEText(plain_body, "plain"))
+        message.attach(MIMEText(html_body, "html"))
+
+        with smtplib.SMTP("smtp.gmail.com", 587, timeout=10) as server:
+            server.starttls()
+            server.login(SENDER_EMAIL, SENDER_PASSWORD)
+            server.send_message(message)
+        app.logger.info("Booking email sent to %s", RECEIVER_EMAIL)
+    except Exception as exc:
+        app.logger.exception("Failed to send booking email: %s", exc)
+
+
+# --- API: Get services ---
+@app.route("/api/services")
+def api_services():
+    return jsonify({
+        "pradeep_services": PRADEEP_SERVICES,
+        "vijay_services": VIJAY_SERVICES
+    })
+
+
+
+# --- API: Submit booking ---
+@app.route('/api/submit-booking', methods=['POST'])
+def api_submit_booking():
+    data = request.json or {}
+    name = data.get('name', '').strip()
+    contact = data.get('contact', '').strip()
+    service = data.get('service', '').strip()
+    date = data.get('date', '').strip()
+    hour = data.get('hour', '').strip()
+    meridian = data.get('meridian', '').strip().upper()
+
+    if not (name and contact and service and date and hour and meridian):
+        return jsonify({"error": "Missing required fields"}), 400
+
+    time_slot = f"{hour} {meridian}"
+
+    # Determine responsible employee
+    if service in PRADEEP_SERVICES:
+        employee = "A. PRADEEP"
+        
+    else:
+        employee = "N. VIJAYABHASKARA REDDY"
+        
+
+    # Create main Bookings directory and employee folder
+    os.makedirs("Bookings", exist_ok=True)
+    folder_name = os.path.join("Bookings", employee.replace(" ", "_"))
+    os.makedirs(folder_name, exist_ok=True)
+
+    # Timestamps for storage and notifications
+    now = datetime.now()
+    today = now.strftime("%d-%m-%Y")
+    booked_on = now.strftime("%Y-%m-%d %H:%M:%S")
+    email_timestamp = now.strftime("%B %d, %Y at %I:%M %p")
+
+    # Create Excel filename based on current date (when booking is made)
+    file_path = os.path.join(folder_name, f"bookings_{today}.xlsx")
+
+    # Save booking details into Excel
+    booking_data = {
+        "Name": [name],
+        "Contact": [contact],
+        "Service": [service],
+        "Date": [date],
+        "Time": [time_slot],
+        "Employee": [employee],
+        "BookedOn": [booked_on]
+    }
+
+    df = pd.DataFrame(booking_data)
+
+    if os.path.exists(file_path):
+        try:
+            existing_df = pd.read_excel(file_path)
+            final_df = pd.concat([existing_df, df], ignore_index=True)
+            final_df.to_excel(file_path, index=False)
+        except Exception as e:
+            df.to_excel(file_path, index=False)
+    else:
+        df.to_excel(file_path, index=False)
+
+    
+    confirmation_template = (
+        f"✅ Hello {name},\n\n"
+        f"Your slot has been confirmed for *{service}* on *{date}* at *{time_slot}*.\n"
+        f"We are available at the mentioned time.\n"
+        f"🙏 You are most welcome!\n\n"
+        f"— {employee}, L.N.S. & ASSOCIATES"
+    )
+
+    subject = f"🔔 New Booking Confirmation - {service}"
+    
+    # Enhanced HTML Email Body
+    html_body = f"""
+    <!DOCTYPE html>
+    <html>
+    <head>
+        <meta charset="UTF-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    </head>
+    <body style="margin: 0; padding: 0; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #f4f7fa;">
+        <table role="presentation" style="width: 100%; border-collapse: collapse;">
+            <tr>
+                <td style="padding: 40px 20px;">
+                    <table role="presentation" style="max-width: 600px; margin: 0 auto; background-color: #ffffff; border-radius: 12px; box-shadow: 0 4px 12px rgba(0,0,0,0.1); overflow: hidden;">
+                        <!-- Header -->
+                        <tr>
+                            <td style="background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); padding: 40px 30px; text-align: center;">
+                                <h1 style="margin: 0; color: #ffffff; font-size: 28px; font-weight: 600;">
+                                    📋 New Booking Received
+                                </h1>
+                                <p style="margin: 10px 0 0 0; color: #e0e7ff; font-size: 14px;">
+                                    L.N.S. & ASSOCIATES
+                                </p>
+                            </td>
+                        </tr>
+                        
+                        <!-- Content -->
+                        <tr>
+                            <td style="padding: 40px 30px;">
+                                <p style="margin: 0 0 25px 0; font-size: 16px; color: #374151; line-height: 1.5;">
+                                    A new appointment has been booked. Please review the details below:
+                                </p>
+                                
+                                <!-- Booking Details Card -->
+                                <table role="presentation" style="width: 100%; border-collapse: collapse; background-color: #f9fafb; border-radius: 8px; overflow: hidden; margin-bottom: 25px;">
+                                    <tr>
+                                        <td style="padding: 20px;">
+                                            <!-- Client Name -->
+                                            <table role="presentation" style="width: 100%; margin-bottom: 15px;">
+                                                <tr>
+                                                    <td style="width: 40px; vertical-align: top;">
+                                                        <span style="font-size: 24px;">👤</span>
+                                                    </td>
+                                                    <td style="vertical-align: top;">
+                                                        <p style="margin: 0; font-size: 12px; color: #6b7280; text-transform: uppercase; letter-spacing: 0.5px;">Client Name</p>
+                                                        <p style="margin: 5px 0 0 0; font-size: 16px; color: #111827; font-weight: 600;">{name}</p>
+                                                    </td>
+                                                </tr>
+                                            </table>
+                                            
+                                            <!-- Contact -->
+                                            <table role="presentation" style="width: 100%; margin-bottom: 15px;">
+                                                <tr>
+                                                    <td style="width: 40px; vertical-align: top;">
+                                                        <span style="font-size: 24px;">📞</span>
+                                                    </td>
+                                                    <td style="vertical-align: top;">
+                                                        <p style="margin: 0; font-size: 12px; color: #6b7280; text-transform: uppercase; letter-spacing: 0.5px;">Contact Number</p>
+                                                        <p style="margin: 5px 0 0 0; font-size: 16px; color: #111827; font-weight: 600;">
+                                                            <a href="tel:{contact}" style="color: #667eea; text-decoration: none;">{contact}</a>
+                                                        </p>
+                                                    </td>
+                                                </tr>
+                                            </table>
+                                            
+                                            <!-- Service -->
+                                            <table role="presentation" style="width: 100%; margin-bottom: 15px;">
+                                                <tr>
+                                                    <td style="width: 40px; vertical-align: top;">
+                                                        <span style="font-size: 24px;">💼</span>
+                                                    </td>
+                                                    <td style="vertical-align: top;">
+                                                        <p style="margin: 0; font-size: 12px; color: #6b7280; text-transform: uppercase; letter-spacing: 0.5px;">Service Requested</p>
+                                                        <p style="margin: 5px 0 0 0; font-size: 16px; color: #111827; font-weight: 600;">{service}</p>
+                                                    </td>
+                                                </tr>
+                                            </table>
+                                            
+                                            <!-- Date & Time -->
+                                            <table role="presentation" style="width: 100%; margin-bottom: 15px;">
+                                                <tr>
+                                                    <td style="width: 40px; vertical-align: top;">
+                                                        <span style="font-size: 24px;">📅</span>
+                                                    </td>
+                                                    <td style="vertical-align: top;">
+                                                        <p style="margin: 0; font-size: 12px; color: #6b7280; text-transform: uppercase; letter-spacing: 0.5px;">Appointment Date</p>
+                                                        <p style="margin: 5px 0 0 0; font-size: 16px; color: #111827; font-weight: 600;">{date}</p>
+                                                    </td>
+                                                </tr>
+                                            </table>
+                                            
+                                            <table role="presentation" style="width: 100%; margin-bottom: 15px;">
+                                                <tr>
+                                                    <td style="width: 40px; vertical-align: top;">
+                                                        <span style="font-size: 24px;">🕒</span>
+                                                    </td>
+                                                    <td style="vertical-align: top;">
+                                                        <p style="margin: 0; font-size: 12px; color: #6b7280; text-transform: uppercase; letter-spacing: 0.5px;">Appointment Time</p>
+                                                        <p style="margin: 5px 0 0 0; font-size: 16px; color: #111827; font-weight: 600;">{time_slot}</p>
+                                                    </td>
+                                                </tr>
+                                            </table>
+                                            
+                                            <!-- Assigned To -->
+                                            <table role="presentation" style="width: 100%;">
+                                                <tr>
+                                                    <td style="width: 40px; vertical-align: top;">
+                                                        <span style="font-size: 24px;">👔</span>
+                                                    </td>
+                                                    <td style="vertical-align: top;">
+                                                        <p style="margin: 0; font-size: 12px; color: #6b7280; text-transform: uppercase; letter-spacing: 0.5px;">Assigned To</p>
+                                                        <p style="margin: 5px 0 0 0; font-size: 16px; color: #111827; font-weight: 600;">{employee}</p>
+                                                    </td>
+                                                </tr>
+                                            </table>
+                                        </td>
+                                    </tr>
+                                </table>
+                                
+                                <!-- Action Required -->
+                                <table role="presentation" style="width: 100%; background-color: #fef3c7; border-left: 4px solid #f59e0b; border-radius: 6px; padding: 15px; margin-bottom: 25px;">
+                                    <tr>
+                                        <td>
+                                            <p style="margin: 0; font-size: 14px; color: #92400e;">
+                                                <strong>⚠️ Action Required:</strong> Please confirm availability and reach out to the client at your earliest convenience.
+                                            </p>
+                                        </td>
+                                    </tr>
+                                </table>
+                                
+                            </td>
+                        </tr>
+                        
+                        <!-- Footer -->
+                        <tr>
+                            <td style="background-color: #f9fafb; padding: 30px; text-align: center; border-top: 1px solid #e5e7eb;">
+                                <p style="margin: 0 0 10px 0; font-size: 14px; color: #6b7280;">
+                                    Booking received on {email_timestamp}
+                                </p>
+                                <p style="margin: 0; font-size: 12px; color: #9ca3af;">
+                                    This is an automated notification from L.N.S. & ASSOCIATES Booking System
+                                </p>
+                            </td>
+                        </tr>
+                    </table>
+                </td>
+            </tr>
+        </table>
+    </body>
+    </html>
+    """
+    
+    # Plain text fallback
+    plain_body = (
+        f"NEW BOOKING CONFIRMATION\n"
+        f"{'=' * 50}\n\n"
+        f"📋 Booking Details:\n\n"
+        f"👤 Client Name: {name}\n"
+        f"📞 Contact: {contact}\n"
+        f"💼 Service: {service}\n"
+        f"📅 Date: {date}\n"
+        f"🕒 Time: {time_slot}\n"
+        f"👔 Assigned To: {employee}\n\n"
+        f"{'=' * 50}\n"
+        f"⚠️ ACTION REQUIRED: Please confirm availability and contact the client.\n\n"
+        f"Booking received on {email_timestamp}\n"
+        f"L.N.S. & ASSOCIATES - Booking System"
+    )
+
+    # Queue email sending in a background thread to keep API responses fast
+    Thread(
+        target=send_booking_email,
+        args=(subject, plain_body, html_body),
+        daemon=True,
+    ).start()
+
+    email_status = "Email notification queued"
+
+    return jsonify({
+        "name": name,
+        "contact": contact,
+        "service": service,
+        "date": date,
+        "time_slot": time_slot,
+        "employee": employee,
+        "confirmation_template": confirmation_template,
+        "email_status": email_status
+    })
+
+
+
+# --- Serve React frontend ---
+# This route must be last to catch all non-API routes
+# It serves static files if they exist, otherwise serves index.html for React Router
+@app.route("/", defaults={"path": ""})
+@app.route("/<path:path>")
+def serve_react(path):
+    # Don't interfere with API routes (they're defined above and will be matched first)
+    if path.startswith("api/"):
+        return jsonify({"error": "API route not found"}), 404
+    
+    # Check if the requested path is a static file (JS, CSS, images, etc.)
+    if path != "" and os.path.exists(os.path.join(app.static_folder, path)):
+        return send_from_directory(app.static_folder, path)
+    
+    # For all other routes (including React Router routes like /confirmation),
+    # serve the index.html file so React Router can handle the routing
+    return send_from_directory(app.static_folder, "index.html")
+
+if __name__ == '__main__':
+    # Check if build folder exists
+    if not os.path.exists(app.static_folder):
+        print(f"WARNING: Build folder '{app.static_folder}' not found!")
+        print("Please run 'npm run build' in the client directory first.")
+    else:
+        index_path = os.path.join(app.static_folder, "index.html")
+        if not os.path.exists(index_path):
+            print(f"WARNING: index.html not found in '{app.static_folder}'!")
+            print("Please run 'npm run build' in the client directory first.")
+    
+    app.run(debug=True, host='0.0.0.0', port=5000)
